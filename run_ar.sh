@@ -1,7 +1,7 @@
 log_dir="logs"
 mkdir -p ${log_dir}
 
-for((k=2;k<3;k++));
+for((k=0;k<8;k++));
 do
     mpirun --bind-to numa -np 8 ./build/test/mscclpp-test/allreduce_test_perf \
         -b 3m \
