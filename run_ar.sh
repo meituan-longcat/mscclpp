@@ -3,9 +3,14 @@ mkdir -p ${log_dir}
 
 for((k=0;k<8;k++));
 do
+    maxBytes=4g
+    if ((k==2))
+    then
+        maxBytes=2g
+    fi
     mpirun --bind-to numa -np 8 ./build/test/mscclpp-test/allreduce_test_perf \
         -b 3m \
-        -e 2g \
+        -e ${maxBytes} \
         -G 10 \
         -n 30 \
         -w 10 \
