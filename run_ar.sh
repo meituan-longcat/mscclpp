@@ -1,5 +1,6 @@
 log_dir="logs"
 mkdir -p ${log_dir}
+rm -f "${log_dir}/ar.txt"
 
 for((k=0;k<8;k++));
 do
