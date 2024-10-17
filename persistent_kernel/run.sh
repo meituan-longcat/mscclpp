@@ -1,0 +1,5 @@
+# ./demo 
+CUDA_MODULE_LOADING=EAGER ./demo 
+
+# ./demo_2
+CUDA_MODULE_LOADING=EAGER ./demo_2
