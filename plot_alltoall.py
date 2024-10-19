@@ -7,6 +7,7 @@ import matplotlib.pyplot as plt
 # 读取数据文件
 filters = [lambda size: size <= 128 * 1024, lambda size: size >= 128 * 1024]
 names = ["small", "large"]
+num_kernels = 3
 
 for filter, name in zip(filters, names):
     plt.clf()
@@ -19,7 +20,7 @@ for filter, name in zip(filters, names):
     size_dict = {}
     size_dict_raw = {}
     algBw_dict = {}
-    for kernel in range(2):
+    for kernel in range(num_kernels):
         size_arr = np.array([d["size"] // 1024 for d in data if d["kernel"] == kernel and filter(d["size"])])
         size_dict_raw[kernel] = size_arr
         size_dict[kernel] = np.log2(size_arr / size_arr.min())
@@ -27,7 +28,7 @@ for filter, name in zip(filters, names):
 
     # 绘图
     plt.figure(figsize=(10, 6))
-    for kernel in range(2):
+    for kernel in range(num_kernels):
         plt.plot(size_dict[kernel], algBw_dict[kernel], label=f"Kernel {kernel}", marker="o")
 
     def plot_nccl(filepath, label):

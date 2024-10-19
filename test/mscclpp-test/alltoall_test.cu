@@ -9,36 +9,44 @@
 template <class T>
 using DeviceHandle = mscclpp::DeviceHandle<T>;
 __constant__ DeviceHandle<mscclpp::SimpleProxyChannel> constProxyChans[16];
+__constant__ DeviceHandle<mscclpp::SmChannel> constSmOutOfPlaceChans[8];
 __device__ mscclpp::DeviceSyncer deviceSyncer;
 void* localRecvBuff;
 void* localSendBuff;
 
 __device__ void localAlltoall(int rank, int nRanksPerNode, size_t nElements) {
-  int remoteRank = ((int)blockIdx.x < rank) ? blockIdx.x : blockIdx.x + 1;
+  int warpIdx = threadIdx.x / 32;
+  int laneIdx = threadIdx.x % 32;
+  int remoteRank = ((int)warpIdx < rank) ? warpIdx : warpIdx + 1;
+
   for (int i = 1; i < nRanksPerNode; i++) {
-    DeviceHandle<mscclpp::SimpleProxyChannel> proxyChan = constProxyChans[blockIdx.x];
-    if (threadIdx.x == 0 && remoteRank % nRanksPerNode == (rank + i) % nRanksPerNode) {
+    DeviceHandle<mscclpp::SimpleProxyChannel> proxyChan = constProxyChans[warpIdx];
+    if (laneIdx == 0 && remoteRank % nRanksPerNode == (rank + i) % nRanksPerNode) {
       proxyChan.putWithSignalAndFlush(rank * nElements * sizeof(int), remoteRank * nElements * sizeof(int),
                                       nElements * sizeof(int));
     }
     // wait for the data from GPU (rank-i) % nranksPerNode to arrive
-    if (threadIdx.x == 0 && remoteRank % nRanksPerNode == (rank - i + nRanksPerNode) % nRanksPerNode) {
+    if (laneIdx == 0 && remoteRank % nRanksPerNode == (rank - i + nRanksPerNode) % nRanksPerNode) {
       proxyChan.wait();
     }
-    deviceSyncer.sync(nRanksPerNode - 1);
+    __syncthreads();
+    // deviceSyncer.sync(nRanksPerNode - 1);
   }
 }
 
 __global__ void __launch_bounds__(1024) alltoall0(int rank, size_t nElements) {
-  int remoteRank = ((int)blockIdx.x < rank) ? blockIdx.x : blockIdx.x + 1;
-  DeviceHandle<mscclpp::SimpleProxyChannel> proxyChan = constProxyChans[blockIdx.x];
-  if (threadIdx.x == 0) {
+  int warpIdx = threadIdx.x / 32;
+  int laneIdx = threadIdx.x % 32;
+  int remoteRank = ((int)warpIdx < rank) ? warpIdx : warpIdx + 1;
+  DeviceHandle<mscclpp::SimpleProxyChannel> proxyChan = constProxyChans[warpIdx];
+  if (laneIdx == 0) {
     proxyChan.putWithSignal(rank * nElements * sizeof(int), remoteRank * nElements * sizeof(int),
                             nElements * sizeof(int));
   }
 
-  deviceSyncer.sync(gridDim.x);
-  if (threadIdx.x == 0) {
+  // deviceSyncer.sync(gridDim.x);
+  __syncthreads();
+  if (laneIdx == 0) {
     proxyChan.flush();
     proxyChan.wait();
   }
@@ -46,6 +54,19 @@ __global__ void __launch_bounds__(1024) alltoall0(int rank, size_t nElements) {
 
 __global__ void __launch_bounds__(1024) alltoall1(int rank, int nRanksPerNode, size_t nElements) {
   localAlltoall(rank, nRanksPerNode, nElements);
+}
+
+__global__ void __launch_bounds__(1024) alltoall2(int rank, size_t nElements) {
+  int remoteRank = ((int)blockIdx.x < rank) ? blockIdx.x : blockIdx.x + 1;
+  DeviceHandle<mscclpp::SmChannel> smChan = constSmOutOfPlaceChans[blockIdx.x];
+  smChan.put(rank * nElements * sizeof(int), remoteRank * nElements * sizeof(int), nElements * sizeof(int), threadIdx.x,
+             blockDim.x);
+
+  if (threadIdx.x == 0)
+  {
+      smChan.signal();
+      smChan.wait();
+  }
 }
 
 class AllToAllTestColl : public BaseTestColl {
@@ -68,9 +89,11 @@ void AllToAllTestColl::runColl(const TestArgs& args, cudaStream_t stream) {
   CUDATHROW(cudaMemcpyAsync((int*)localRecvBuff + paramCount_ * rank, (int*)localSendBuff + paramCount_ * rank,
                             paramCount_ * sizeof(int), cudaMemcpyDeviceToDevice, stream));
   if (kernelNum == 0) {
-    alltoall0<<<worldSize - 1, 32, 0, stream>>>(rank, paramCount_);
+    alltoall0<<<1, 32 * (worldSize - 1), 0, stream>>>(rank, paramCount_);
   } else if (kernelNum == 1) {
-    alltoall1<<<worldSize - 1, 32, 0, stream>>>(rank, nRanksPerNode, paramCount_);
+    alltoall1<<<1, 32 * (worldSize - 1), 0, stream>>>(rank, nRanksPerNode, paramCount_);
+  } else if (kernelNum == 2) {
+    alltoall2<<<worldSize - 1 , 1024, 0, stream>>>(rank, paramCount_);
   }
 }
 
@@ -113,7 +136,8 @@ void AllToAllTestColl::setupCollTest(size_t size) {
 std::vector<KernelRestriction> AllToAllTestColl::getKernelRestrictions() {
   return {// {kernelNum, kernelName, compatibleWithMultiNodes, countDivisorForMultiNodes}
           {0, "alltoall0", true, 1, 4 * worldSize_},
-          {1, "alltoall1", false, 1, 4 * worldSize_}};
+          {1, "alltoall1", false, 1, 4 * worldSize_},
+          {2, "alltoall2", false, 1, 4 * worldSize_}};
 }
 
 class AllToAllTestEngine : public BaseTestEngine {
@@ -134,6 +158,7 @@ class AllToAllTestEngine : public BaseTestEngine {
   std::shared_ptr<int> sendBuff_;
   std::shared_ptr<int> recvBuff_;
   std::shared_ptr<int[]> expectedBuff_;
+  std::vector<mscclpp::SmChannel> smChannels_;
 };
 
 AllToAllTestEngine::AllToAllTestEngine(const TestArgs& args) : BaseTestEngine(args, "alltoall") { inPlace_ = false; }
@@ -156,6 +181,17 @@ void AllToAllTestEngine::setupConnections() {
   }
   CUDATHROW(cudaMemcpyToSymbol(constProxyChans, proxyChannels.data(),
                                sizeof(DeviceHandle<mscclpp::SimpleProxyChannel>) * proxyChannels.size()));
+
+  setupMeshConnections(smChannels_, sendBuff_.get(), args_.maxBytes, recvBuff_.get(), args_.maxBytes);
+  auto getChannelDeviceHandle = [](const std::vector<mscclpp::SmChannel>& in,
+                                   std::vector<DeviceHandle<mscclpp::SmChannel>>& out) {
+    return std::transform(in.begin(), in.end(), out.begin(),
+                          [](const mscclpp::SmChannel& smChannel) { return mscclpp::deviceHandle(smChannel); });
+  };
+  std::vector<DeviceHandle<mscclpp::SmChannel>> smChannelDeviceHandles(smChannels_.size());
+  getChannelDeviceHandle(smChannels_, smChannelDeviceHandles);
+  CUDATHROW(cudaMemcpyToSymbol(constSmOutOfPlaceChans, smChannelDeviceHandles.data(),
+                               sizeof(DeviceHandle<mscclpp::SmChannel>) * smChannelDeviceHandles.size()));
 }
 
 std::vector<void*> AllToAllTestEngine::getSendBuff() { return {sendBuff_.get()}; }
