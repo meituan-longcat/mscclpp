@@ -7,7 +7,8 @@ set(MSCCLPP_PATCH "2")
 
 set(MSCCLPP_SOVERSION ${MSCCLPP_MAJOR})
 set(MSCCLPP_VERSION "${MSCCLPP_MAJOR}.${MSCCLPP_MINOR}.${MSCCLPP_PATCH}")
-set(IBVERBS_ROOT_DIR /home/lifengcun/rdma-core/build/)
+option(IBVERBS_ROOT_DIR "IBVERBS_ROOT_DIR" "")
+message("IBVERBS_ROOT_DIR: ${IBVERBS_ROOT_DIR}")
 
 cmake_minimum_required(VERSION 3.25)
 enable_language(CXX)
