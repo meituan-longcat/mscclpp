@@ -22,7 +22,7 @@ struct Fifo::Impl {
   // only when it is needed. Therefore, hostTail is the "true" tail
   // and fifoTailDev is a "stale" tail. See proxy.cc to undertand how
   // these updates are pushed to the device.
-  uint64_t hostTail;
+  UniqueCudaHostPtr<uint64_t> hostTail;
 
   // for transferring fifo tail
   CudaStreamWithFlags stream;
@@ -32,7 +32,7 @@ struct Fifo::Impl {
         head(allocUniqueCuda<uint64_t>()),
         tailReplica(allocUniqueCuda<uint64_t>()),
         size(size),
-        hostTail(0),
+        hostTail(makeUniqueCudaHost<uint64_t>()),
         stream(cudaStreamNonBlocking) {}
 };
 
@@ -41,7 +41,7 @@ MSCCLPP_API_CPP Fifo::~Fifo() = default;
 
 MSCCLPP_API_CPP ProxyTrigger Fifo::poll() {
   ProxyTrigger trigger;
-  ProxyTrigger* ptr = &pimpl->triggers.get()[pimpl->hostTail % pimpl->size];
+  ProxyTrigger* ptr = &pimpl->triggers.get()[*(pimpl->hostTail) % pimpl->size];
   // we are loading fst first. if fst is non-zero then snd is also valid
   trigger.fst = atomicLoad(&(ptr->fst), memoryOrderAcquire);
   trigger.snd = ptr->snd;
@@ -49,15 +49,15 @@ MSCCLPP_API_CPP ProxyTrigger Fifo::poll() {
 }
 
 MSCCLPP_API_CPP void Fifo::pop() {
-  atomicStore(&(pimpl->triggers.get()[pimpl->hostTail % pimpl->size].fst), uint64_t{0}, memoryOrderRelease);
-  (pimpl->hostTail)++;
+  atomicStore(&(pimpl->triggers.get()[*(pimpl->hostTail) % pimpl->size].fst), uint64_t{0}, memoryOrderRelease);
+  (*(pimpl->hostTail))++;
 }
 
 MSCCLPP_API_CPP void Fifo::flushTail(bool sync) {
   // Flush the tail to device memory. This is either triggered every ProxyFlushPeriod to make sure that the fifo can
   // make progress even if there is no request mscclppSync. However, mscclppSync type is for flush request.
   AvoidCudaGraphCaptureGuard cgcGuard;
-  MSCCLPP_CUDATHROW(cudaMemcpyAsync(pimpl->tailReplica.get(), &pimpl->hostTail, sizeof(uint64_t),
+  MSCCLPP_CUDATHROW(cudaMemcpyAsync(pimpl->tailReplica.get(), pimpl->hostTail.get(), sizeof(uint64_t),
                                     cudaMemcpyHostToDevice, pimpl->stream));
   if (sync) {
     MSCCLPP_CUDATHROW(cudaStreamSynchronize(pimpl->stream));
