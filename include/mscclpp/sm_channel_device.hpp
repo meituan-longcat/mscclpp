@@ -110,14 +110,18 @@ struct SmChannelDeviceHandle {
   ///
   template <int Alignment = 16, bool CopyRemainder = true>
   MSCCLPP_DEVICE_INLINE void copy(void* dst, void* src, uint64_t bytes, uint32_t threadId, uint32_t numThreads) {
-    if (Alignment == 4) {
+    if(Alignment == 2) {
+      using T = unsigned short;
+      static_assert(sizeof(T) == 2, "sizeof(unsigned short) not equal 2");
+      Element::copy<T>(reinterpret_cast<T*>(dst), reinterpret_cast<T*>(src), bytes / sizeof(T), threadId, numThreads);
+    } else if (Alignment == 4) {
       copy_helper<int, CopyRemainder>(dst, src, bytes, threadId, numThreads);
     } else if (Alignment == 8) {
       copy_helper<long long, CopyRemainder>(dst, src, bytes, threadId, numThreads);
     } else if (Alignment == 16) {
       copy_helper<longlong2, CopyRemainder>(dst, src, bytes, threadId, numThreads);
     } else {
-      static_assert(Alignment == 4 || Alignment == 8 || Alignment == 16, "Unsupported alignment");
+      static_assert(Alignment == 2 || Alignment == 4 || Alignment == 8 || Alignment == 16, "Unsupported alignment");
     }
   }
 
