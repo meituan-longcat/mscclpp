@@ -8,8 +8,8 @@
 
 template <class T>
 using DeviceHandle = mscclpp::DeviceHandle<T>;
-__constant__ DeviceHandle<mscclpp::SimpleProxyChannel> constProxyChans[16];
 __constant__ DeviceHandle<mscclpp::SmChannel> constSmOutOfPlaceChans[8];
+__constant__ DeviceHandle<mscclpp::ProxyChannel> constProxyChans[16];
 __device__ mscclpp::DeviceSyncer deviceSyncer;
 void* localRecvBuff;
 void* localSendBuff;
@@ -20,8 +20,8 @@ __device__ void localAlltoall(int rank, int nRanksPerNode, size_t nElements) {
   int remoteRank = ((int)warpIdx < rank) ? warpIdx : warpIdx + 1;
 
   for (int i = 1; i < nRanksPerNode; i++) {
-    DeviceHandle<mscclpp::SimpleProxyChannel> proxyChan = constProxyChans[warpIdx];
-    if (laneIdx == 0 && remoteRank % nRanksPerNode == (rank + i) % nRanksPerNode) {
+    DeviceHandle<mscclpp::ProxyChannel> proxyChan = constProxyChans[blockIdx.x];
+    if (threadIdx.x == 0 && remoteRank % nRanksPerNode == (rank + i) % nRanksPerNode) {
       proxyChan.putWithSignalAndFlush(rank * nElements * sizeof(int), remoteRank * nElements * sizeof(int),
                                       nElements * sizeof(int));
     }
@@ -35,11 +35,9 @@ __device__ void localAlltoall(int rank, int nRanksPerNode, size_t nElements) {
 }
 
 __global__ void __launch_bounds__(1024) alltoall0(int rank, size_t nElements) {
-  int warpIdx = threadIdx.x / 32;
-  int laneIdx = threadIdx.x % 32;
-  int remoteRank = ((int)warpIdx < rank) ? warpIdx : warpIdx + 1;
-  DeviceHandle<mscclpp::SimpleProxyChannel> proxyChan = constProxyChans[warpIdx];
-  if (laneIdx == 0) {
+  int remoteRank = ((int)blockIdx.x < rank) ? blockIdx.x : blockIdx.x + 1;
+  DeviceHandle<mscclpp::ProxyChannel> proxyChan = constProxyChans[blockIdx.x];
+  if (threadIdx.x == 0) {
     proxyChan.putWithSignal(rank * nElements * sizeof(int), remoteRank * nElements * sizeof(int),
                             nElements * sizeof(int));
   }
@@ -173,14 +171,14 @@ void AllToAllTestEngine::allocateBuffer() {
 }
 
 void AllToAllTestEngine::setupConnections() {
-  std::vector<DeviceHandle<mscclpp::SimpleProxyChannel>> proxyChannels;
+  std::vector<DeviceHandle<mscclpp::ProxyChannel>> proxyChannels;
   setupMeshConnections(proxyChannels, sendBuff_.get(), args_.maxBytes, recvBuff_.get(), args_.maxBytes);
 
-  if (proxyChannels.size() > sizeof(constProxyChans) / sizeof(DeviceHandle<mscclpp::SimpleProxyChannel>)) {
+  if (proxyChannels.size() > sizeof(constProxyChans) / sizeof(DeviceHandle<mscclpp::ProxyChannel>)) {
     std::runtime_error("unexpected error");
   }
   CUDATHROW(cudaMemcpyToSymbol(constProxyChans, proxyChannels.data(),
-                               sizeof(DeviceHandle<mscclpp::SimpleProxyChannel>) * proxyChannels.size()));
+                               sizeof(DeviceHandle<mscclpp::ProxyChannel>) * proxyChannels.size()));
 
   setupMeshConnections(smChannels_, sendBuff_.get(), args_.maxBytes, recvBuff_.get(), args_.maxBytes);
   auto getChannelDeviceHandle = [](const std::vector<mscclpp::SmChannel>& in,
