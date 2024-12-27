@@ -44,7 +44,7 @@ __global__ void __launch_bounds__(1024) alltoall0(int rank, size_t nElements) {
 
   // deviceSyncer.sync(gridDim.x);
   __syncthreads();
-  if (laneIdx == 0) {
+  if (threadIdx.x == 0) {
     proxyChan.flush();
     proxyChan.wait();
   }
