@@ -320,6 +320,8 @@ std::string getIBDeviceName(Transport ibTransport);
 /// @return The InfiniBand transport associated with the specified device name.
 Transport getIBTransportByDeviceName(const std::string& ibDeviceName);
 
+Transport getIBTransportByLocalRank(const int localRank);
+
 class Context;
 class Connection;
 

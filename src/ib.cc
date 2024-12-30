@@ -34,6 +34,24 @@ static bool checkNvPeerMemLoaded() {
 
 #endif  // !defined(__HIP_PLATFORM_AMD__)
 
+static int getGidIndex() {
+  static const int gidIndex = []() {
+    constexpr int defaultGidIndex = 7;
+    const char* envValue = std::getenv("MSCCLPP_IB_GID_INDEX");
+    if (envValue == nullptr) {
+      return defaultGidIndex;
+    }
+
+    try {
+      return std::stoi(envValue);
+    } catch (const std::exception&) {
+      return defaultGidIndex;
+    }
+  }();
+
+  return gidIndex;
+}
+
 namespace mscclpp {
 
 #if defined(USE_IBVERBS)
@@ -116,7 +134,7 @@ IbQp::IbQp(ibv_context* ctx, ibv_pd* pd, int port, int maxCqSize, int maxCqPollN
 
   if (portAttr.link_layer != IBV_LINK_LAYER_INFINIBAND || this->info.is_grh) {
     union ibv_gid gid;
-    if (IBVerbs::ibv_query_gid(ctx, port, 0, &gid) != 0) {
+    if (IBVerbs::ibv_query_gid(ctx, port, getGidIndex(), &gid) != 0) {
       std::stringstream err;
       err << "ibv_query_gid failed (errno " << errno << ")";
       throw mscclpp::IbError(err.str(), errno);
@@ -162,7 +180,7 @@ void IbQp::rtr(const IbQpInfo& info) {
     qp_attr.ah_attr.grh.dgid.global.subnet_prefix = info.spn;
     qp_attr.ah_attr.grh.dgid.global.interface_id = info.iid;
     qp_attr.ah_attr.grh.flow_label = 0;
-    qp_attr.ah_attr.grh.sgid_index = 0;
+    qp_attr.ah_attr.grh.sgid_index = getGidIndex();
     qp_attr.ah_attr.grh.hop_limit = 255;
     qp_attr.ah_attr.grh.traffic_class = 0;
   } else {
@@ -451,6 +469,27 @@ MSCCLPP_API_CPP std::string getIBDeviceName(Transport ibTransport) {
   return devices[ibTransportIndex]->name;
 }
 
+MSCCLPP_API_CPP Transport getIBTransportByLocalRank(const int localRank) {
+  const mscclpp::Transport transports[8] = {
+      mscclpp::Transport::IB0,
+      mscclpp::Transport::IB1,
+      mscclpp::Transport::IB2,
+      mscclpp::Transport::IB3,
+      mscclpp::Transport::IB4,
+      mscclpp::Transport::IB5,
+      mscclpp::Transport::IB6,
+      mscclpp::Transport::IB7
+  };
+  int num;
+  struct ibv_device** devices = IBVerbs::ibv_get_device_list(&num);
+  if (localRank >= 0 && localRank < num) {
+    return transports[localRank];
+  } else {
+    std::string msg = "[getIbDevStr]: localRank=" + std::to_string(localRank) + ", num=" + std::to_string(num);
+    throw std::runtime_error(msg);
+  }
+}
+
 MSCCLPP_API_CPP Transport getIBTransportByDeviceName(const std::string& ibDeviceName) {
   int num;
   struct ibv_device** devices = IBVerbs::ibv_get_device_list(&num);
@@ -488,6 +527,8 @@ MSCCLPP_API_CPP int getIBDeviceCount() { return 0; }
 MSCCLPP_API_CPP std::string getIBDeviceName(Transport) { return ""; }
 
 MSCCLPP_API_CPP Transport getIBTransportByDeviceName(const std::string&) { return Transport::Unknown; }
+
+MSCCLPP_API_CPP Transport getIBTransportByLocalRank(const int) { return Transport::Unknown; }
 
 #endif  // !defined(USE_IBVERBS)
 

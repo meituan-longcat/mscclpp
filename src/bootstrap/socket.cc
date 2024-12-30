@@ -679,6 +679,10 @@ void Socket::pollConnect() {
 
   /* check socket status */
   if ((ret == 1 && (pfd.revents & POLLOUT)) == 0) {
+    fprintf(stderr, "Unexpected poll events: %d\n", pfd.revents);
+    if (pfd.revents & POLLERR)  fprintf(stderr, "POLLERR\n");
+    if (pfd.revents & POLLHUP)  fprintf(stderr, "POLLHUP\n");
+    if (pfd.revents & POLLNVAL) fprintf(stderr, "POLLNVAL\n");
     throw Error("poll failed", ErrorCode::InternalError);
   }
   if (getsockopt(fd_, SOL_SOCKET, SO_ERROR, (void*)&ret, &rlen) == -1) {
